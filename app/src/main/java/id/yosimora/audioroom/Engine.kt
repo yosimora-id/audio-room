@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import com.arthenica.ffmpegkit.FFmpegKitConfig
 import com.arthenica.ffmpegkit.FFprobeKit
 import java.io.File
@@ -132,9 +133,12 @@ object Engine {
     /** Menyalin hasil ke Music/AudioRoom. Nama yang sama otomatis diberi nomor. */
     fun publish(context: Context, file: File, name: String, format: Format): Uri {
         val resolver = context.contentResolver
+        // Ikuti peta MIME perangkat supaya MediaStore tidak menambahkan ekstensi kedua.
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(format.ext)
+            ?.takeIf { it.startsWith("audio/") } ?: format.mime
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, "${safeName(name)}.${format.ext}")
-            put(MediaStore.Audio.Media.MIME_TYPE, format.mime)
+            put(MediaStore.Audio.Media.MIME_TYPE, mime)
             put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/AudioRoom")
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
