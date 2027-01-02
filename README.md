@@ -4,7 +4,9 @@ Aplikasi Android untuk mengolah audio, sepenuhnya offline.
 
 - Konversi video/audio ke MP3, M4A, OGG, OPUS, FLAC, WAV (bisa banyak file)
 - Potong audio, dengar dulu, lalu jadikan nada dering
-- Editing room: nama file, judul, penyanyi, album, sampul lagu
+- Editing room: nama file, judul, penyanyi, album, sampul lagu (bisa diatur ke 1:1)
+- Samakan volume (-14 LUFS) saat konversi atau potong
+- Menu Bagikan: kirim video/audio dari aplikasi lain langsung ke Audio Room
 
 Hasil disimpan di `Music/AudioRoom`. File asli tidak diubah.
 

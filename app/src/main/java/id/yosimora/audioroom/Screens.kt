@@ -9,11 +9,14 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -21,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,10 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private val MEDIA = arrayOf("audio/*", "video/*", "application/ogg")
 
@@ -78,6 +83,7 @@ fun ConvertScreen(model: MainViewModel) {
             }
         }
     }
+    NormalizeSwitch(model)
     Button(
         onClick = model::convert,
         enabled = model.files.isNotEmpty(),
@@ -124,6 +130,7 @@ fun TrimScreen(model: MainViewModel, queue: QueueState) {
         modifier = Modifier.fillMaxWidth(),
     )
     FormatPicker(model.trimFormat) { model.trimFormat = it }
+    NormalizeSwitch(model)
     Button(
         onClick = model::trim,
         enabled = model.trimEnd - model.trimStart >= 500 && !queue.running,
@@ -206,7 +213,7 @@ fun EditScreen(model: MainViewModel) {
         if (it != null) model.openForEdit(it)
     }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        if (it != null) model.cover = it
+        if (it != null) model.pickCover(it)
     }
     OutlinedButton(
         onClick = { picker.launch(arrayOf("audio/*", "application/ogg")) },
@@ -222,7 +229,15 @@ fun EditScreen(model: MainViewModel) {
 
     if (Format.fromName(file.name)?.cover == true) {
         OutlinedButton(onClick = { image.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (model.cover == null) "Ganti sampul lagu" else "Sampul baru dipilih (ketuk untuk ganti)")
+            Text(if (model.cover == null) "Ganti sampul lagu" else "Pilih gambar lain")
+        }
+        model.coverPreview?.let {
+            Image(it.asImageBitmap(), contentDescription = "Sampul baru", modifier = Modifier.size(160.dp))
+        }
+        model.cropSource?.let { source ->
+            CropDialog(source, onCancel = { model.cropSource = null }) { left, top, side ->
+                model.useCover(source, left, top, side)
+            }
         }
     } else {
         Text("Sampul lagu hanya didukung untuk MP3, M4A, dan FLAC.")
@@ -239,4 +254,15 @@ private fun Field(label: String, value: String, change: (String) -> Unit) {
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+@Composable
+private fun NormalizeSwitch(model: MainViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Samakan volume")
+            Text("Proses jadi sedikit lebih lama", style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = model.normalize, onCheckedChange = { model.normalize = it })
+    }
 }

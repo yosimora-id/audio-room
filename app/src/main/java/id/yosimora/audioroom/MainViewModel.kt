@@ -1,6 +1,7 @@
 package id.yosimora.audioroom
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var files by mutableStateOf(listOf<Picked>())
     var format by mutableStateOf(Format.MP3)
     var bitrate by mutableStateOf(192)
+    var normalize by mutableStateOf(false)
 
     // Potong
     var trimFile by mutableStateOf<Picked?>(null)
@@ -39,6 +41,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var artist by mutableStateOf("")
     var album by mutableStateOf("")
     var cover by mutableStateOf<Uri?>(null)
+    var coverPreview by mutableStateOf<Bitmap?>(null)
+    /** Gambar yang sedang diatur posisinya karena belum 1:1. */
+    var cropSource by mutableStateOf<Bitmap?>(null)
+
+    init {
+        if (!JobQueue.state.value.running) {
+            app.cacheDir.listFiles { f -> f.name.startsWith("cover_") || f.name.startsWith("proses_") }
+                ?.forEach { it.delete() }
+        }
+    }
+
+    fun pickCover(uri: Uri) {
+        viewModelScope.launch {
+            error = null
+            val image = withContext(Dispatchers.IO) { Cover.load(getApplication(), uri) }
+            when {
+                image == null -> error = "Gambar tidak bisa dibuka"
+                image.width == image.height -> useCover(image, 0, 0, image.width)
+                else -> cropSource = image
+            }
+        }
+    }
+
+    fun useCover(image: Bitmap, left: Int, top: Int, side: Int) {
+        cropSource = null
+        viewModelScope.launch {
+            try {
+                val (uri, preview) = withContext(Dispatchers.IO) {
+                    Cover.save(getApplication(), image, left, top, side)
+                }
+                cover = uri
+                coverPreview = preview
+            } catch (e: Exception) {
+                error = "Gagal menyiapkan sampul: ${e.message}"
+            }
+        }
+    }
+
+    /** File yang dikirim lewat menu Bagikan. */
+    fun receiveShared(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        tab = 0
+        error = null
+        addFiles(uris)
+    }
 
     private fun picked(uri: Uri) = Picked(uri, Engine.displayName(getApplication(), uri))
 
@@ -75,18 +122,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         artist = probe.tags.artist
         album = probe.tags.album
         cover = null
+        coverPreview = null
+        cropSource = null
     }
 
     fun convert() = JobQueue.add(
         getApplication(),
-        files.map { Job(it.uri, it.baseName, format, bitrate) },
+        files.map { Job(it.uri, it.baseName, format, bitrate, normalize = normalize) },
     )
 
     fun trim() {
         val file = trimFile ?: return
         JobQueue.add(
             getApplication(),
-            listOf(Job(file.uri, trimName, trimFormat, 192, trimStart, trimEnd)),
+            listOf(Job(file.uri, trimName, trimFormat, 192, trimStart, trimEnd, normalize = normalize)),
         )
     }
 

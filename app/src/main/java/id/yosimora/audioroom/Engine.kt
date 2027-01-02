@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import com.arthenica.ffmpegkit.FFmpegKitConfig
 import com.arthenica.ffmpegkit.FFprobeKit
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
@@ -44,13 +45,18 @@ data class Job(
     /** Tidak null = mode editing room: audio disalin tanpa encode ulang. */
     val tags: Tags? = null,
     val cover: Uri? = null,
+    val normalize: Boolean = false,
 )
+
+/** Hasil pengukuran pass pertama loudnorm. */
+data class Loudness(val i: Double, val tp: Double, val lra: Double, val thresh: Double, val offset: Double)
 
 data class Probe(
     val durationMs: Long,
     val hasAudio: Boolean,
     val coverIndex: Int?,
     val tags: Tags,
+    val sampleRate: Int,
 )
 
 object Engine {
@@ -84,19 +90,60 @@ object Engine {
             hasAudio = audio != null,
             coverIndex = coverIndex,
             tags = Tags(tag("title"), tag("artist"), tag("album")),
+            sampleRate = audio?.sampleRate?.toIntOrNull() ?: 48000,
         )
     }
 
     private fun seconds(ms: Long) = String.format(Locale.US, "%.3f", ms / 1000.0)
 
-    fun arguments(context: Context, job: Job, probe: Probe, output: File): Array<String> {
+    /** Sasaran volume: -14 LUFS, puncak -1,5 dB. */
+    private const val LOUDNORM = "loudnorm=I=-14:TP=-1.5:LRA=11"
+
+    private fun inputArguments(context: Context, job: Job): MutableList<String> {
         val a = mutableListOf("-y", "-hide_banner")
         job.startMs?.let { a += listOf("-ss", seconds(it)) }
         job.endMs?.let { a += listOf("-to", seconds(it)) }
         a += listOf("-i", saf(context, job.input))
+        return a
+    }
+
+    fun measureArguments(context: Context, job: Job): Array<String> {
+        val a = inputArguments(context, job)
+        a += listOf("-map", "0:a:0", "-af", "$LOUDNORM:print_format=json", "-f", "null", "-")
+        return a.toTypedArray()
+    }
+
+    /** null jika audionya hening atau hasil ukur tidak terbaca. */
+    fun parseLoudness(log: String): Loudness? {
+        val start = log.lastIndexOf('{')
+        val end = log.indexOf('}', start.coerceAtLeast(0))
+        if (start < 0 || end < 0) return null
+        return try {
+            val json = JSONObject(log.substring(start, end + 1))
+            fun value(key: String) = json.getString(key).toDouble().also { require(it.isFinite()) }
+            Loudness(
+                value("input_i"), value("input_tp"), value("input_lra"),
+                value("input_thresh"), value("target_offset"),
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun arguments(
+        context: Context,
+        job: Job,
+        probe: Probe,
+        output: File,
+        loudness: Loudness? = null,
+    ): Array<String> {
+        val a = inputArguments(context, job)
 
         val newCover = job.cover?.takeIf { job.format.cover }
-        if (newCover != null) a += listOf("-i", saf(context, newCover))
+        if (newCover != null) {
+            val path = if (newCover.scheme == "file") newCover.path!! else saf(context, newCover)
+            a += listOf("-i", path)
+        }
 
         a += listOf("-map", "0:a:0", "-map_metadata", "0")
         when {
@@ -116,6 +163,17 @@ object Engine {
             a += listOf("-c:a", job.format.codec)
             if (job.format.lossy) a += listOf("-b:a", "${job.bitrate}k")
             if (job.format == Format.OPUS) a += listOf("-ac", "2")
+            if (loudness != null) {
+                a += listOf(
+                    "-af",
+                    "$LOUDNORM:measured_I=${loudness.i}:measured_TP=${loudness.tp}" +
+                        ":measured_LRA=${loudness.lra}:measured_thresh=${loudness.thresh}" +
+                        ":offset=${loudness.offset}:linear=true",
+                )
+                // loudnorm bekerja di 192 kHz, kembalikan ke sample rate wajar.
+                val rate = if (probe.sampleRate == 44100 && job.format != Format.OPUS) 44100 else 48000
+                a += listOf("-ar", "$rate")
+            }
         } else {
             a += listOf("-c:a", "copy")
             val flag = if (job.format == Format.OGG || job.format == Format.OPUS) {
@@ -158,8 +216,12 @@ object Engine {
         name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().trim('.').take(120).ifBlank { "audio" }
 
     fun displayName(context: Context, uri: Uri): String {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0)?.let { name -> return name }
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0)?.let { name -> return name }
+            }
+        } catch (e: Exception) {
+            // Sebagian aplikasi pengirim tidak menyediakan nama file.
         }
         return uri.lastPathSegment ?: "audio"
     }
